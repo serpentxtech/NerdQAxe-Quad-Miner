@@ -7,4 +7,6 @@ esp_err_t ws_on_handshake(httpd_req_t *req);
 void websocket_log_handler(void* param);
 
 void websocket_start();
-void websocket_reset();
+// Stops log forwarding if fd is (still) the active log websocket. Called when a
+// socket closes; a newer websocket on another fd is left alone.
+void websocket_close_fd(int fd);
