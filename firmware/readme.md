@@ -8,7 +8,7 @@
 >
 > For this fork, use the [top-level README](../README.md), the
 > [SerpentX releases](https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases)
-> and the [Web Flasher](https://serpentxsf.github.io/NerdQAxe-Quad-Miner/).
+> and the [Web Flasher](https://decentralized-mining.gitlab.io/NerdQAxe-Quad-Miner/).
 > Please report issues here, not to upstream.
 
 [![](https://dcbadge.vercel.app/api/server/3E8ca2dkcC)](https://discord.gg/3E8ca2dkcC)

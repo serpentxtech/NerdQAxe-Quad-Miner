@@ -87,7 +87,7 @@ update page reject the file.
 You do not need to build anything.
 
 **Easiest — web flasher (Chrome/Edge):** open the
-[**Web Flasher**](https://serpentxsf.github.io/NerdQAxe-Quad-Miner/), plug in the
+[**Web Flasher**](https://decentralized-mining.gitlab.io/NerdQAxe-Quad-Miner/), plug in the
 NerdQAxe++ with a USB-C data cable, and click *Connect & Flash*. It flashes the
 factory image straight from your browser.
 
