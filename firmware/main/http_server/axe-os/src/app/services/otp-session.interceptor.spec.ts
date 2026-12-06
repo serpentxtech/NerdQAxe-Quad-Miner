@@ -44,9 +44,9 @@ describe('OtpSessionInterceptor', () => {
   });
 
   it('does not leak the OTP session header to external origins', () => {
-    http.get('https://api.github.com/repos/shufps/ESP-Miner-NerdQAxePlus/releases/latest').subscribe();
+    http.get('https://gitlab.com/api/v4/projects/89926810/releases').subscribe();
 
-    const req = httpMock.expectOne('https://api.github.com/repos/shufps/ESP-Miner-NerdQAxePlus/releases/latest');
+    const req = httpMock.expectOne('https://gitlab.com/api/v4/projects/89926810/releases');
     expect(req.request.headers.has('X-OTP-Session')).toBeFalse();
     req.flush({});
   });

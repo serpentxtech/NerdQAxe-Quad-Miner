@@ -1,7 +1,13 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable, EMPTY } from 'rxjs';
-import { map, switchMap, expand, scan, takeWhile, last } from 'rxjs/operators';
+import { map, expand, scan, takeWhile, last } from 'rxjs/operators';
+
+// NAMING: this fork is hosted on GitLab, but the service class and the
+// release/asset interfaces below keep their original GitHub names, because the
+// settings page, the update panel and their specs all import these symbols.
+// The shapes below are what the UI consumes; GitLab's own response shape is
+// `GitlabRelease`, and `toRelease()` is the single place the two meet.
 
 interface GithubAsset {
   id: number;
@@ -19,6 +25,25 @@ export interface GithubRelease {
   published_at: string;
   assets: GithubAsset[];
   isLatest?: boolean;
+}
+
+/**
+ * A release as GitLab returns it from GET /projects/:id/releases.
+ * See https://docs.gitlab.com/api/releases/
+ */
+interface GitlabAssetLink {
+  name: string;
+  url: string;
+  direct_asset_url?: string;
+}
+
+interface GitlabRelease {
+  tag_name: string;
+  name: string;
+  description: string | null;
+  released_at: string;
+  created_at: string;
+  assets?: { links?: GitlabAssetLink[] };
 }
 
 export interface VersionComparison {
@@ -43,19 +68,76 @@ export class GithubUpdateService {
 
   // This is a fork (NerdQAxe Quad Miner). Point the in-UI update checker at OUR
   // releases so the settings panel reports our version (not upstream's), and so
-  // "Install from GitHub" flashes OUR firmware -- flashing an upstream image would
-  // wipe the dual-pool fork.
+  // "Install from release" flashes OUR firmware -- flashing an upstream image
+  // would wipe the quad-pool fork.
+  //
+  // Pinned to the numeric project id, not the namespace path: a project can be
+  // renamed or moved and the id cannot. The device-side allowlist in
+  // handler_ota_factory.cpp is pinned to the same id, and the two have to agree
+  // or every "Install from release" fails as an unsafe URL.
   private readonly baseReleasesUrl =
-    'https://api.github.com/repos/SerpentXSF/NerdQAxe-Quad-Miner/releases';
+    'https://gitlab.com/api/v4/projects/89926810/releases';
+
+  // GitLab releases carry no "prerelease" flag. Its `upcoming_release` field
+  // means "the release date is in the future", which is a different thing, so
+  // derive the flag from the tag -- the same thing the stable/prerelease filter
+  // already keyed on before this moved off GitHub.
+  private static readonly PRERELEASE_TAG = /-(rc|alpha|beta|pre)/i;
 
   constructor(
     private httpClient: HttpClient
   ) { }
 
+  /**
+   * GitLab identifies a release by its tag and returns no numeric id, but the
+   * settings panel uses one as the dropdown value and to re-match the selected
+   * release after a refetch. Derive a deterministic 32-bit FNV-1a hash of the
+   * tag: tags are unique within a project, and the same tag always hashes to
+   * the same id, so a selection survives a refetch.
+   */
+  private stableId(key: string): number {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return h >>> 0;
+  }
+
+  /** Adapt one GitLab release to the shape the UI consumes. */
+  private toRelease(r: GitlabRelease): GithubRelease {
+    const links = r.assets?.links ?? [];
+    return {
+      id: this.stableId(r.tag_name),
+      tag_name: r.tag_name,
+      name: r.name || r.tag_name,
+      prerelease: GithubUpdateService.PRERELEASE_TAG.test(r.tag_name),
+      body: r.description ?? '',
+      published_at: r.released_at || r.created_at,
+      assets: links.map(l => ({
+        id: this.stableId(`${r.tag_name}/${l.name}`),
+        name: l.name,
+        // Deliberately `url` and not `direct_asset_url`. This URL is handed
+        // to the device, and the device only accepts package-registry URLs
+        // pinned to this project's numeric id (see ALLOWED_FW_URL_PREFIXES in
+        // handler_ota_factory.cpp, and the reason the project upload area is
+        // NOT trusted). For a registry asset `url` is exactly that, and it
+        // answers without a redirect; direct_asset_url is a namespace path
+        // that 302s. An asset published anywhere else will be listed here and
+        // then refused by the device.
+        browser_download_url: l.url,
+        // GitLab asset links carry no size, and nothing in the UI reads it.
+        size: 0
+      }))
+    };
+  }
+
   /** Fetch a single page of releases */
   private fetchReleasePage(page: number, perPage = 50): Observable<GithubRelease[]> {
     const url = `${this.baseReleasesUrl}?per_page=${perPage}&page=${page}`;
-    return this.httpClient.get<GithubRelease[]>(url);
+    return this.httpClient.get<GitlabRelease[]>(url).pipe(
+      map(releases => releases.map(r => this.toRelease(r)))
+    );
   }
 
   /**
@@ -68,13 +150,10 @@ export class GithubUpdateService {
     maxPages = 10,
     perPage = 50
   ): Observable<GithubRelease[]> {
-    const isStable = (r: GithubRelease) =>
-      !r.prerelease && !r.tag_name.includes('-rc');
-
-    const isPre = (r: GithubRelease) =>
-      r.prerelease || r.tag_name.includes('-rc');
-
-    const matchesType = includePrereleases ? isPre : isStable;
+    // toRelease() already folded the tag check into `prerelease`, so this is
+    // now the one place the distinction is made.
+    const matchesType = (r: GithubRelease) =>
+      includePrereleases ? r.prerelease : !r.prerelease;
 
     // start with page 1
     return this.fetchReleasePage(1, perPage).pipe(
@@ -94,11 +173,11 @@ export class GithubUpdateService {
         const filtered = releases.filter(matchesType);
         return acc.concat(filtered);
       }, [] as GithubRelease[]),
-      // solange weiter sammeln, bis wir genug haben
+      // keep collecting until we have enough
       takeWhile(acc => acc.length < targetCount, true),
-      // am Ende letztes akkumuliertes Array liefern
+      // emit the last accumulated array
       last(),
-      // auf gewünschte Anzahl begrenzen
+      // cap at the requested count
       map(acc => acc.slice(0, targetCount))
     );
   }
@@ -108,27 +187,20 @@ export class GithubUpdateService {
    *  - up to 10 stable releases (includePrereleases = false)
    *  - up to 10 prereleases (includePrereleases = true)
    *
-   * Es werden mehrere Seiten geladen, bis genug Releases vom gewünschten Typ
-   * gefunden wurden oder keine Releases mehr da sind.
+   * Pages are loaded until enough releases of the requested type are found or
+   * there are none left.
    */
   public getReleases(includePrereleases = false): Observable<GithubRelease[]> {
-    const latest$ = this.httpClient.get<GithubRelease>(
-      `${this.baseReleasesUrl}/latest`
-    );
-
-    const selected$ = this.loadReleasesOfType(includePrereleases, 10, 10, 50);
-
-    return selected$.pipe(
-      switchMap((releases: GithubRelease[]) =>
-        latest$.pipe(
-          map((latest) =>
-            releases.map(r => ({
-              ...r,
-              body: r.body || '',
-              isLatest: !includePrereleases && r.id === latest.id
-            }))
-          )
-        )
+    // GitLab returns releases newest-first (by released_at), so the first
+    // stable entry IS the latest stable release. That drops the second request
+    // the GitHub version needed: GitLab has no /releases/latest that returns
+    // the release as JSON, only a redirect to the release page.
+    return this.loadReleasesOfType(includePrereleases, 10, 10, 50).pipe(
+      map((releases: GithubRelease[]) =>
+        releases.map((r, i) => ({
+          ...r,
+          isLatest: !includePrereleases && i === 0
+        }))
       )
     );
   }
@@ -191,7 +263,7 @@ export class GithubUpdateService {
   }
 
   /**
-   * Download firmware directly from GitHub
+   * Download firmware directly from the release host
    */
   public downloadFirmware(url: string): Observable<any> {
     return this.httpClient.get(url, {

@@ -19,19 +19,37 @@
 #include "macros.h"
 #include "psram_allocator.h"
 
-// Allowlist for "Install from GitHub". This is a security control, not a
+// Allowlist for "Install from release". This is a security control, not a
 // convenience setting: the endpoint takes a URL from the client and flashes
-// whatever it finds there, so anything outside this prefix must be refused.
+// whatever it finds there, so anything outside these prefixes must be refused.
 //
-// It previously pointed at the upstream shufps org, which was correct before
-// this fork existed. When the update panel was repointed to this repository the
-// frontend started sending SerpentXSF asset URLs while this check still only
-// trusted shufps ones, so every "Install from GitHub" failed with 400 "Invalid
-// or unsafe URL" - the frontend half of the repoint shipped without this half.
+// ONLY the generic package registry is trusted, and the exclusion is the whole
+// point. GitLab serves release assets from two places, and the other one looks
+// like an equally good prefix but is NOT safe:
 //
-// Pinned to the full repository path rather than just the org, so that another
-// repository under the same owner still cannot be used as a firmware source.
-#define GITHUB_REPO "https://github.com/SerpentXSF/NerdQAxe-Quad-Miner/"
+//     https://gitlab.com/-/project/89926810/uploads/<hash>/<file>
+//
+// That path serves the project's upload area, and on a public project with
+// issues enabled any signed-in user can put a file there by attaching it to an
+// issue (POST /projects/:id/uploads). Measured on this project: such a file is
+// fetchable anonymously and passes every check below. Trusting that prefix
+// would let a stranger's upload be accepted as a firmware source. Publishing to
+// the package registry requires at least the Developer role, so every release
+// asset goes there -- see RELEASING.md.
+//
+// Pinned to the numeric project id rather than the namespace path, because a
+// project can be renamed or transferred and its id cannot; and pinned to the
+// single package name "firmware", so nothing else in the registry qualifies.
+// The registry answers without a redirect, so for a well-formed asset URL the
+// manual redirect loop below never has to leave gitlab.com.
+//
+// This has to agree with baseReleasesUrl in axe-os/src/app/services/
+// github-update.service.ts. Shipping one half of a repoint is worse than
+// shipping neither: the frontend then sends URLs this check refuses, and every
+// "Install from release" fails with 400 "Invalid or unsafe URL".
+static const char *const ALLOWED_FW_URL_PREFIXES[] = {
+    "https://gitlab.com/api/v4/projects/89926810/packages/generic/firmware/",
+};
 
 #define FW_START 0x10000
 #define FW_LEN_MB 4
@@ -511,14 +529,22 @@ void FactoryOTAUpdate::task()
     }
 }
 
-// --- Helper: validate the URL is a safe GitHub link to THIS fork's repo
-static bool is_safe_github_url(const char *url)
+// --- Helper: validate the URL points at this fork's own release assets
+static bool is_safe_firmware_url(const char *url)
 {
     if (!url)
         return false;
 
-    // check url stats with allowed github repo url
-    if (strncasecmp(url, GITHUB_REPO, strlen(GITHUB_REPO)) != 0)
+    // Must begin with one of the allowed, project-pinned prefixes.
+    bool prefix_ok = false;
+    for (size_t i = 0; i < sizeof(ALLOWED_FW_URL_PREFIXES) / sizeof(ALLOWED_FW_URL_PREFIXES[0]); i++) {
+        const char *prefix = ALLOWED_FW_URL_PREFIXES[i];
+        if (strncasecmp(url, prefix, strlen(prefix)) == 0) {
+            prefix_ok = true;
+            break;
+        }
+    }
+    if (!prefix_ok)
         return false;
 
     // Reject traversal and encoded traversal
@@ -656,8 +682,8 @@ bool FactoryOTAUpdate::trigger(const char *url, bool keep_config)
 }
 
 /*
- * Handle OTA update from GitHub URL
- * Expects JSON body: {"url": "https://github.com/shufps/..."}
+ * Handle OTA update from a release-asset URL
+ * Expects JSON body: {"url": "https://gitlab.com/-/project/89926810/uploads/..."}
  */
 esp_err_t POST_OTA_update_from_url(httpd_req_t *req)
 {
@@ -718,7 +744,7 @@ esp_err_t POST_OTA_update_from_url(httpd_req_t *req)
     bool keep_config = doc["keep_config"] | true;
 
     // Validate URL
-    if (!is_safe_github_url(url)) {
+    if (!is_safe_firmware_url(url)) {
         ESP_LOGE(TAG, "Rejected URL: %s", url);
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid or unsafe URL");
     }

@@ -23,19 +23,31 @@ binaries under one version string makes field reports impossible to interpret.
 Flash a real device and check it mines, all pools reconnect, and the log
 websocket still streams. A build that compiles is not a build that works.
 
-## 3. Publish the GitHub release — this is NOT optional
+## 3. Publish the GitLab release — this is NOT optional
 
 Pushing code, binaries and `docs/manifest.json` does **not** update the device's
-**Settings → Release & Update** panel. That panel reads the **GitHub Releases
+**Settings → Release & Update** panel. That panel reads the **GitLab Releases
 API**, so until a release exists it keeps offering the previous version — and
 will happily "update" a user *backwards*.
 
 ```bash
-gh release create <tag> <assets...> --repo SerpentXSF/NerdQAxe-Quad-Miner \
-  --target <full-40-char-sha> --title "..." --notes "..."
+glab release create <tag> <assets...> --repo decentralized-mining/NerdQAxe-Quad-Miner \
+  --ref <full-40-char-sha> --name "..." --notes-file notes.md
 ```
 
-`--target` rejects a short SHA (`Release.target_commitish is invalid`).
+**`esp-miner-NerdQAxe++.bin` cannot be attached that way.** GitLab rejects `+`
+in a release link's filepath (`400 Links filepath is in an invalid format`), and
+the filename cannot be changed because the device validates it against its own
+`deviceModel`. Upload that one file to the package registry and attach it as a
+link with no `filepath`:
+
+```bash
+glab api --method PUT --input esp-miner-NerdQAxe++.bin \
+  "projects/89926810/packages/generic/firmware/<ver>/esp-miner-NerdQAxe%2B%2B.bin"
+glab api --method POST "projects/89926810/releases/<tag>/assets/links" \
+  -f name="esp-miner-NerdQAxe++.bin" \
+  -f url="https://gitlab.com/api/v4/projects/89926810/packages/generic/firmware/<ver>/esp-miner-NerdQAxe++.bin"
+```
 
 ### Required assets — both naming schemes
 
@@ -53,14 +65,46 @@ tag-suffixed names *and* the plain names the manual-update path expects:
 Omitting the last two forces every user to rename files by hand before they can
 update.
 
-## 4. The OTA allowlist is pinned to this repository
+## 4. The OTA allowlist is pinned to this project
 
-`GITHUB_REPO` in `main/http_server/handler_ota_factory.cpp` allowlists which URLs
-**Install from GitHub** will flash. It is a security control — the endpoint takes
-a URL from the client and flashes whatever it finds there.
+`ALLOWED_FW_URL_PREFIXES` in `main/http_server/handler_ota_factory.cpp`
+allowlists which URLs **Install from release** will flash. It is a security
+control — the endpoint takes a URL from the client and flashes whatever it finds
+there.
 
-If this repository is ever renamed, moved, or forked again, **update that define
-in the same change**. It shipped pointing at upstream while the frontend pointed
-here, and every Install-from-GitHub failed with `400 Invalid or unsafe URL`
-until v0.1.5. Keep it pinned to the full repo path, not just the owner, so
-another repository under the same owner cannot be used as a firmware source.
+It holds two prefixes, both pinned to the **numeric project id**, so that
+renaming or transferring the project cannot break them and no other project can
+be used as a firmware source. It has to agree with `baseReleasesUrl` in
+`github-update.service.ts`. This once shipped pointing at upstream while the
+frontend already pointed here, and every Install-from-release failed with
+`400 Invalid or unsafe URL` until v0.1.5 — change both halves in one commit.
+
+**Every asset must be published to the generic package registry.** That is the
+only place the device trusts:
+
+    https://gitlab.com/api/v4/projects/<id>/packages/generic/firmware/<ver>/<file>
+
+Attaching a file with `glab release create <tag> file.bin` is *not* enough. That
+puts it in the project upload area and links it as
+`https://gitlab.com/-/project/<id>/uploads/<hash>/<file>`, which the device
+refuses with `400 Invalid or unsafe URL`.
+
+**This is deliberate, not an oversight.** The upload area is writable by anyone:
+on a public project with issues enabled, any signed-in user can attach a file
+via `POST /projects/:id/uploads` and it is served from that same
+`/-/project/<id>/uploads/` path, fetchable anonymously. Allowlisting that prefix
+would accept a stranger's upload as a firmware source. The package registry
+needs at least the Developer role.
+
+So each asset is uploaded and then linked:
+
+```bash
+glab api --method PUT --input <file> \
+  "projects/<id>/packages/generic/firmware/<ver>/<url-encoded-file>"
+glab api --method POST "projects/<id>/releases/<tag>/assets/links" \
+  -f name="<file>" -f url="https://gitlab.com/api/v4/projects/<id>/packages/generic/firmware/<ver>/<file>"
+```
+
+Percent-encode the filename in the PUT path (`+` becomes `%2B`), but leave it
+literal in the link URL. The frontend hands the device the link's `url`, never
+its `direct_asset_url`.

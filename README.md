@@ -10,7 +10,7 @@ tuning from the web UI. No paid firmware, no gatekeeping.
 > but never started hashing (`voltage`/`power` read 0). **v0.1.2 fixes it.** Update over
 > the air, which keeps your config: on the device firmware page upload `esp-miner-NerdQAxe++.bin`
 > then `www.bin` from the
-> [latest release](https://github.com/SerpentXSF/NerdQAxe-Quad-Miner/releases/latest).
+> [latest release](https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases/permalink/latest).
 
 It is built on top of the excellent
 [shufps/ESP-Miner-NerdQAxePlus](https://github.com/shufps/ESP-Miner-NerdQAxePlus)
@@ -73,7 +73,7 @@ straight onto the miner. Nothing to download by hand.
 
 **Or upload the files yourself:** on the device web UI's firmware update page,
 upload from the
-[latest release](https://github.com/SerpentXSF/NerdQAxe-Quad-Miner/releases/latest):
+[latest release](https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases/permalink/latest):
 
 - `esp-miner-NerdQAxe++.bin` — the firmware
 - `www.bin` — the web UI (upload this too so the site matches the firmware)
@@ -92,7 +92,7 @@ NerdQAxe++ with a USB-C data cable, and click *Connect & Flash*. It flashes the
 factory image straight from your browser.
 
 **Or with esptool:** grab `nerdqaxe-quad-miner-factory-*.bin` from the
-[Releases page](https://github.com/SerpentXSF/NerdQAxe-Quad-Miner/releases) and:
+[Releases page](https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases) and:
 
 ```
 pip install esptool
