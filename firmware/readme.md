@@ -7,7 +7,7 @@
 > NerdOS, not this fork.
 >
 > For this fork, use the [top-level README](../README.md), the
-> [SerpentXSF releases](https://github.com/SerpentXSF/NerdQAxe-Quad-Miner/releases)
+> [SerpentX releases](https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases)
 > and the [Web Flasher](https://serpentxsf.github.io/NerdQAxe-Quad-Miner/).
 > Please report issues here, not to upstream.
 

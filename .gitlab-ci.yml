@@ -1,0 +1,24 @@
+# Publishes the web flasher that used to live on GitHub Pages.
+#
+# GitHub Pages served docs/ straight off the branch. GitLab does not: the site
+# has to be assembled into public/ by a job named "pages" and handed over as an
+# artifact, which is all this file does. No build, no toolchain.
+#
+# docs/firmware/ already holds the flashable parts and docs/manifest.json
+# already names them with relative paths, so they are served same-origin. That
+# matters: ESP Web Tools fetches each part with XHR from the page's own origin,
+# and GitLab's raw endpoint sends no Access-Control-Allow-Origin header, so a
+# manifest pointing there would be blocked by the browser.
+
+pages:
+  stage: deploy
+  image: alpine:latest
+  script:
+    - mkdir -p public
+    - cp -a docs/. public/
+    - echo "site contents:" && find public -maxdepth 2 -type f | sort
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
