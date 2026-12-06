@@ -72,9 +72,10 @@ allowlists which URLs **Install from release** will flash. It is a security
 control — the endpoint takes a URL from the client and flashes whatever it finds
 there.
 
-It holds two prefixes, both pinned to the **numeric project id**, so that
-renaming or transferring the project cannot break them and no other project can
-be used as a firmware source. It has to agree with `baseReleasesUrl` in
+It holds a single prefix, pinned to the **numeric project id**, so that
+renaming or transferring the project cannot break it and no other project can
+be used as a firmware source. The project upload area is deliberately excluded;
+see below for why. It has to agree with `baseReleasesUrl` in
 `github-update.service.ts`. This once shipped pointing at upstream while the
 frontend already pointed here, and every Install-from-release failed with
 `400 Invalid or unsafe URL` until v0.1.5 — change both halves in one commit.
