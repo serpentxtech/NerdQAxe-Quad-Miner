@@ -20,6 +20,10 @@
 # can be edited to point anywhere, the issue-writable uploads area included, and
 # that must never end up on this site.
 #
+# When the release publishes a SHA256SUMS asset the job verifies the image
+# against it before the site is built, so a corrupted or swapped upload cannot
+# be served. Releases cut before SHA256SUMS existed skip that check.
+#
 # Publishing a release does not start a pipeline, so trigger one afterwards to
 # pick the new firmware up. See RELEASING.md.
 
@@ -40,15 +44,42 @@ pages:
       tag=$(printf '%s' "$rel" | jq -r '.[0].tag_name // empty')
       [ -n "$tag" ] || { echo "no release to serve firmware from"; exit 1; }
       echo "serving firmware from release $tag"
-      url=$(printf '%s' "$rel" | jq -r '.[0].assets.links[] | select(.name | test("factory")) | .url' | head -1)
-      [ -n "$url" ] || { echo "release $tag links no factory image"; exit 1; }
-      case "$url" in
-        "$prefix"*) ;;
-        *) echo "refusing $url: outside this project's package registry"; exit 1 ;;
-      esac
-      mkdir -p public/firmware
-      curl -fsSL -H "JOB-TOKEN: $CI_JOB_TOKEN" -o public/firmware/esp-miner-factory.bin "$url"
-      echo "  esp-miner-factory.bin  $(wc -c < public/firmware/esp-miner-factory.bin) bytes"
+
+      # Fetch one named asset of this release to a path. Refuses any link that
+      # is not in this project's own package registry; returns non-zero if the
+      # release does not link that name at all.
+      fetch() {
+        url=$(printf '%s' "$rel" | jq -r --arg n "$1" '.[0].assets.links[] | select(.name == $n) | .url' | head -1)
+        [ -n "$url" ] || return 1
+        case "$url" in
+          "$prefix"*) ;;
+          *) echo "refusing $1: $url is outside this project's package registry"; exit 1 ;;
+        esac
+        mkdir -p "$(dirname "$2")"
+        curl -fsSL -H "JOB-TOKEN: $CI_JOB_TOKEN" -o "$2" "$url"
+      }
+
+      # The factory asset carries the version in its name, so find it by pattern
+      # and then fetch it under the fixed name the manifest references.
+      fac=$(printf '%s' "$rel" | jq -r '[.[0].assets.links[] | select(.name | test("factory")) | .name] | first // empty')
+      [ -n "$fac" ] || { echo "release $tag links no factory image"; exit 1; }
+      img=public/firmware/esp-miner-factory.bin
+      fetch "$fac" "$img" || { echo "could not fetch $fac from release $tag"; exit 1; }
+      echo "  $fac -> esp-miner-factory.bin  $(wc -c < "$img") bytes"
+
+      # Verify against the release's own SHA256SUMS when it ships one. Written
+      # by sha256sum --binary, so the name column may carry a leading '*'.
+      if fetch SHA256SUMS sums.txt; then
+        want=$(awk -v n="$fac" '$2 == n || $2 == "*" n { print $1; exit }' sums.txt)
+        [ -n "$want" ] || { echo "$fac is not listed in SHA256SUMS"; exit 1; }
+        got=$(sha256sum "$img" | cut -d' ' -f1)
+        [ "$want" = "$got" ] || { echo "$fac does not match SHA256SUMS ($got != $want)"; exit 1; }
+        echo "  verified $fac against SHA256SUMS"
+        rm -f sums.txt
+      else
+        echo "  release $tag ships no SHA256SUMS; skipping checksum verification"
+      fi
+
       jq --arg v "$tag" '.version = $v' public/manifest.json > public/manifest.json.new
       mv public/manifest.json.new public/manifest.json
       echo "manifest now names $tag"

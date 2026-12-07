@@ -61,9 +61,39 @@ tag-suffixed names *and* the plain names the manual-update path expects:
 | `www-<tag>.bin` | Provenance / manual download |
 | `esp-miner-NerdQAxe++.bin` | **Manual Update → Firmware.** Must equal `esp-miner-<deviceModel>.bin` or the UI rejects the file by name. |
 | `www.bin` | **Manual Update → Website.** Must be exactly `www.bin`. |
+| `SHA256SUMS` | Checksums for every asset above, so a download can be verified. Generated **last**, over the exact files being uploaded. |
 
-Omitting the last two forces every user to rename files by hand before they can
-update.
+Omitting the two plain names forces every user to rename files by hand before
+they can update.
+
+### SHA256SUMS
+
+Generate it over the finished assets in `sha256sum --binary` format, so that a
+user who downloads them into one directory can run `sha256sum -c SHA256SUMS`:
+
+```bash
+cd <staging-dir>
+sha256sum -b *.bin | sort -k2 > SHA256SUMS
+```
+
+Then upload and link it like any other asset. Three things matter:
+
+- **Generate it last, from the files you are about to upload.** A sums file
+  built from an earlier build is worse than no sums file, because it looks
+  authoritative and will fail verification for an image that is actually fine.
+- **It goes in the package registry**, not the project upload area, which is
+  writable by any signed-in user — see section 5.
+- **`StayOpen-Miner-Firmware` uses the same format**, so one `sha256sum -c`
+  habit works across the group.
+
+Note the name column will read `*esp-miner-NerdQAxe++.bin` with the literal
+`+` characters. That is only a problem in the registry **PUT path**, where `+`
+has to be `%2B`; inside the sums file it stays literal.
+
+The pages job reads this asset and verifies the factory image against it before
+building the site, so a corrupted or swapped upload cannot reach the flasher. It
+is optional there: a release without `SHA256SUMS` logs that it is skipping the
+check, which is what keeps v0.1.11 and earlier building.
 
 ## 4. Refresh the web flasher
 
@@ -87,7 +117,8 @@ The job picks the single asset whose name contains `factory` and refuses any
 link outside
 `https://gitlab.com/api/v4/projects/89926810/packages/generic/firmware/`, for
 the same reason the device-side allowlist does: Pages would be serving a
-stranger's upload from our own origin. A release with no factory image, or one
+stranger's upload from our own origin. It also checks that image against the
+release's `SHA256SUMS` when one is published. A release with no factory image, or one
 linked from elsewhere, fails the job rather than publishing a stale or untrusted
 site, and the previous deploy stays up.
 
