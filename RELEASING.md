@@ -105,7 +105,8 @@ Be precise about what this buys. It catches corruption in transit and a stale-bu
 mix-up. It does **not** stop someone who can already write this registry, because the
 sums file lives there too. And it says nothing about whether the binary is what the
 tag claims -- checksums prove bytes, not provenance. The job's separate identity
-check covers that by requiring the tag string to appear inside the image.
+check covers that by requiring the image to carry `firmware/version.txt`'s value at
+that tag.
 
 ## 4. Refresh the web flasher
 
@@ -137,9 +138,9 @@ curl resolves `../` before sending, so the job requires the tail after that pref
 be exactly `<numeric version>/<the asset name it asked for>` and runs curl with
 `--path-as-is --max-redirs 0`.
 
-Finally it checks the image against the release's `SHA256SUMS` and requires the tag
-string to appear inside the image. Any of these failing fails the job rather than
-publishing a stale or untrusted site, and the previous deploy stays up.
+Finally it checks the image against the release's `SHA256SUMS` and requires the image
+to carry `firmware/version.txt`'s value at that tag. Any of these failing fails the job
+rather than publishing a stale or untrusted site, and the previous deploy stays up.
 
 The manifest flashes one part at offset 0 rather than the five it used to name.
 The factory image is a full-flash image -- bootloader at 0, partition table at

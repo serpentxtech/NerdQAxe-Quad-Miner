@@ -23,12 +23,12 @@
 #
 # Two independent checks then run before the site is built:
 #   * the image must match the release's SHA256SUMS asset (integrity), and
-#   * the release tag must appear inside the image (identity).
-# The second exists because a sibling repo published a release whose binaries
-# were built from an older tree. Every checksum for it is correct, because
-# checksums prove bytes and not provenance. It also stops a recreated or
-# backdated older release -- which the "newest release" query below would
-# happily pick -- from being published as the current firmware.
+#   * the image must carry firmware/version.txt's value at that tag (identity).
+# The second catches the hazard RELEASING.md section 1 warns about: an image
+# built before the version bump, so the binary reports an older string than the
+# tree it shipped from. Checksums cannot see that, because they prove bytes and
+# not provenance. It reads version.txt rather than testing the tag so that the
+# check stays honest if the two ever differ.
 #
 # Publishing a release does not start a pipeline, so trigger one afterwards to
 # pick the new firmware up. See RELEASING.md.
@@ -121,12 +121,14 @@ pages:
       echo "  verified $fac against SHA256SUMS"
       rm -f sums.txt
 
-      # Identity. Catches a release whose binaries were built from another tree.
-      # If a future tag legitimately differs from the string compiled into the
-      # image, fix the release rather than loosening this: the job failing
-      # leaves the previous site up, which is the safe outcome.
-      grep -aq -- "$tag" "$img" || { echo "$fac does not contain the tag $tag; refusing to serve it"; exit 1; }
-      echo "  $fac carries $tag"
+      # Identity. Compare the image against firmware/version.txt at this tag,
+      # rather than against the tag, so the check means "built from the tree
+      # that was released" and not "named like the tag". A mismatch means the
+      # image was built before the version bump landed.
+      ver=$(get "$api/repository/files/firmware%2Fversion.txt/raw?ref=$tag" | tr -d '\r\n')
+      [ -n "$ver" ] || { echo "cannot read firmware/version.txt at $tag"; exit 1; }
+      grep -aq -- "$ver" "$img" || { echo "$fac does not carry $ver, the version at $tag; refusing to serve it"; exit 1; }
+      echo "  $fac carries $ver"
 
       jq --arg v "$tag" '.version = $v' public/manifest.json > public/manifest.json.new
       mv public/manifest.json.new public/manifest.json
