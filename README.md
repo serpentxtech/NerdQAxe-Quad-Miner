@@ -82,6 +82,10 @@ The device validates these filenames exactly, so upload them under the names
 above — renaming them (or picking the `esp-miner-<version>.bin` asset) makes the
 update page reject the file.
 
+From v0.1.11 on, each release also carries a `SHA256SUMS` asset covering every
+binary it publishes: download it next to the files and run
+`sha256sum -c SHA256SUMS` to check them before flashing.
+
 ## Flash a fresh device
 
 You do not need to build anything.
@@ -104,6 +108,7 @@ Replace `<PORT>` with your serial port (`COMx` on Windows, `/dev/ttyACM0` or
 USB-Serial/JTAG port, add `--no-stub`.
 
 The factory image is a full flash (bootloader + partitions + app + web UI).
+The release's `SHA256SUMS` covers it too, so you can check it the same way.
 
 > **A full flash erases saved settings, including WiFi.** After it boots, the miner
 > will **not** reappear at its old IP — it starts a temporary setup access point
