@@ -82,9 +82,9 @@ The device validates these filenames exactly, so upload them under the names
 above — renaming them (or picking the `esp-miner-<version>.bin` asset) makes the
 update page reject the file.
 
-From v0.1.11 on, each release also carries a `SHA256SUMS` asset covering every
-binary it publishes: download it next to the files and run
-`sha256sum -c SHA256SUMS` to check them before flashing.
+Every release carries a `SHA256SUMS` asset covering every binary it publishes:
+download it next to the files and run `sha256sum -c SHA256SUMS` to check them
+before flashing.
 
 ## Flash a fresh device
 
