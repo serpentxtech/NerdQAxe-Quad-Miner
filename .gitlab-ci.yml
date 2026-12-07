@@ -2,23 +2,62 @@
 #
 # GitHub Pages served docs/ straight off the branch. GitLab does not: the site
 # has to be assembled into public/ by a job named "pages" and handed over as an
-# artifact, which is all this file does. No build, no toolchain.
+# artifact.
 #
-# docs/firmware/ already holds the flashable parts and docs/manifest.json
-# already names them with relative paths, so they are served same-origin. That
-# matters: ESP Web Tools fetches each part with XHR from the page's own origin,
-# and GitLab's raw endpoint sends no Access-Control-Allow-Origin header, so a
-# manifest pointing there would be blocked by the browser.
+# The factory image comes from the newest release's package registry, fetched at
+# build time. It is not kept in the site, and no copy of it is added to this
+# repository per release. That means the flasher cannot drift from the release:
+# it serves whatever the newest release links, so there is no second copy to
+# forget to refresh.
+#
+# It is downloaded rather than linked because ESP Web Tools fetches every part
+# named in a manifest with XHR from the page's own origin, and neither GitLab's
+# raw endpoint nor its package registry sends an Access-Control-Allow-Origin
+# header. Served from Pages it is same-origin.
+#
+# Since Pages then serves it from our own origin, the job refuses any asset link
+# that does not point into this project's own package registry. A release link
+# can be edited to point anywhere, the issue-writable uploads area included, and
+# that must never end up on this site.
+#
+# Publishing a release does not start a pipeline, so trigger one afterwards to
+# pick the new firmware up. See RELEASING.md.
 
 pages:
   stage: deploy
   image: alpine:latest
+  before_script:
+    - apk add --no-cache curl jq
   script:
     - mkdir -p public
     - cp -a docs/. public/
-    - echo "site contents:" && find public -maxdepth 2 -type f | sort
+    - rm -rf public/firmware
+    - |
+      set -eu
+      api="$CI_API_V4_URL/projects/$CI_PROJECT_ID"
+      prefix="$api/packages/generic/firmware/"
+      rel=$(curl -fsS -H "JOB-TOKEN: $CI_JOB_TOKEN" "$api/releases?per_page=1")
+      tag=$(printf '%s' "$rel" | jq -r '.[0].tag_name // empty')
+      [ -n "$tag" ] || { echo "no release to serve firmware from"; exit 1; }
+      echo "serving firmware from release $tag"
+      url=$(printf '%s' "$rel" | jq -r '.[0].assets.links[] | select(.name | test("factory")) | .url' | head -1)
+      [ -n "$url" ] || { echo "release $tag links no factory image"; exit 1; }
+      case "$url" in
+        "$prefix"*) ;;
+        *) echo "refusing $url: outside this project's package registry"; exit 1 ;;
+      esac
+      mkdir -p public/firmware
+      curl -fsSL -H "JOB-TOKEN: $CI_JOB_TOKEN" -o public/firmware/esp-miner-factory.bin "$url"
+      echo "  esp-miner-factory.bin  $(wc -c < public/firmware/esp-miner-factory.bin) bytes"
+      jq --arg v "$tag" '.version = $v' public/manifest.json > public/manifest.json.new
+      mv public/manifest.json.new public/manifest.json
+      echo "manifest now names $tag"
+    - echo "site contents:" && find public -type f | sort
   artifacts:
     paths:
       - public
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
