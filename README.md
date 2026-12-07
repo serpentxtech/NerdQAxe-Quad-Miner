@@ -82,9 +82,18 @@ The device validates these filenames exactly, so upload them under the names
 above — renaming them (or picking the `esp-miner-<version>.bin` asset) makes the
 update page reject the file.
 
-Every release carries a `SHA256SUMS` asset covering every binary it publishes:
-download it next to the files and run `sha256sum -c SHA256SUMS` to check them
-before flashing.
+Every release carries a `SHA256SUMS` asset covering every binary it publishes.
+Download it next to the files you grabbed, then check them before flashing. Use
+`--ignore-missing`: the asset lists every binary in the release and you only need
+some of them, so without it the absent ones are reported as failures.
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS      # Linux, or Git Bash on Windows
+shasum -a 256 -c --ignore-missing SHA256SUMS  # macOS
+```
+
+Stock Windows has neither; in PowerShell use `Get-FileHash -Algorithm SHA256 <file>`
+and compare the hash against that file's line in `SHA256SUMS`.
 
 ## Flash a fresh device
 
@@ -108,7 +117,7 @@ Replace `<PORT>` with your serial port (`COMx` on Windows, `/dev/ttyACM0` or
 USB-Serial/JTAG port, add `--no-stub`.
 
 The factory image is a full flash (bootloader + partitions + app + web UI).
-The release's `SHA256SUMS` covers it too, so you can check it the same way.
+The release's `SHA256SUMS` covers it too, so you can check it the same way as above.
 
 > **A full flash erases saved settings, including WiFi.** After it boots, the miner
 > will **not** reappear at its old IP — it starts a temporary setup access point

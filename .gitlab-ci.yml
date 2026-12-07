@@ -15,14 +15,20 @@
 # raw endpoint nor its package registry sends an Access-Control-Allow-Origin
 # header. Served from Pages it is same-origin.
 #
-# Since Pages then serves it from our own origin, the job refuses any asset link
-# that does not point into this project's own package registry. A release link
-# can be edited to point anywhere, the issue-writable uploads area included, and
-# that must never end up on this site.
+# Since Pages then serves it from our own origin, the job accepts an asset only
+# from this project's own package registry. A release link is editable by anyone
+# with Developer, and could point at the issue-writable uploads area, which must
+# never end up on this site. A plain prefix test is NOT enough for that -- see
+# validate_url below.
 #
-# When the release publishes a SHA256SUMS asset the job verifies the image
-# against it before the site is built, so a corrupted or swapped upload cannot
-# be served. Releases cut before SHA256SUMS existed skip that check.
+# Two independent checks then run before the site is built:
+#   * the image must match the release's SHA256SUMS asset (integrity), and
+#   * the release tag must appear inside the image (identity).
+# The second exists because a sibling repo published a release whose binaries
+# were built from an older tree. Every checksum for it is correct, because
+# checksums prove bytes and not provenance. It also stops a recreated or
+# backdated older release -- which the "newest release" query below would
+# happily pick -- from being published as the current firmware.
 #
 # Publishing a release does not start a pipeline, so trigger one afterwards to
 # pick the new firmware up. See RELEASING.md.
@@ -40,45 +46,87 @@ pages:
       set -eu
       api="$CI_API_V4_URL/projects/$CI_PROJECT_ID"
       prefix="$api/packages/generic/firmware/"
-      rel=$(curl -fsS -H "JOB-TOKEN: $CI_JOB_TOKEN" "$api/releases?per_page=1")
+
+      # --path-as-is stops curl resolving dot segments, so what validate_url
+      # checked is what gets requested. --max-redirs 0 turns a redirect into a
+      # hard error rather than letting the body, or the JOB-TOKEN header, go
+      # somewhere else.
+      get() {
+        curl -fsSL --proto '=https' --path-as-is --max-redirs 0 --retry 3 \
+             -H "JOB-TOKEN: $CI_JOB_TOKEN" "$@"
+      }
+
+      rel=$(get "$api/releases?per_page=1")
       tag=$(printf '%s' "$rel" | jq -r '.[0].tag_name // empty')
       [ -n "$tag" ] || { echo "no release to serve firmware from"; exit 1; }
       echo "serving firmware from release $tag"
 
-      # Fetch one named asset of this release to a path. Refuses any link that
-      # is not in this project's own package registry; returns non-zero if the
-      # release does not link that name at all.
-      fetch() {
-        url=$(printf '%s' "$rel" | jq -r --arg n "$1" '.[0].assets.links[] | select(.name == $n) | .url' | head -1)
-        [ -n "$url" ] || return 1
-        case "$url" in
-          "$prefix"*) ;;
-          *) echo "refusing $1: $url is outside this project's package registry"; exit 1 ;;
-        esac
-        mkdir -p "$(dirname "$2")"
-        curl -fsSL -H "JOB-TOKEN: $CI_JOB_TOKEN" -o "$2" "$url"
+      # A prefix test alone is bypassable: curl normalises "../" before
+      # sending, so
+      #   .../packages/generic/firmware/../../../-/project/<id>/uploads/<h>/x.bin
+      # starts with the prefix yet fetches from the uploads area. Require the
+      # tail to be exactly <version>/<asset name>, and reject anything that
+      # could be re-interpreted on the way out.
+      validate_url() { # url name
+        case "$1" in "$prefix"*) ;; *) return 1 ;; esac
+        case "$1" in *..*|*%*|*'?'*|*'#'*|*'\'*|*' '*) return 1 ;; esac
+        t=${1#"$prefix"}
+        case "$t" in */*/*|/*|*/) return 1 ;; esac
+        case "$t" in */*) ;; *) return 1 ;; esac
+        case "${t##*/}" in "$2") ;; *) return 1 ;; esac
+        case "${t%/*}" in ""|*[!0-9.]*) return 1 ;; esac
       }
 
-      # The factory asset carries the version in its name, so find it by pattern
-      # and then fetch it under the fixed name the manifest references.
-      fac=$(printf '%s' "$rel" | jq -r '[.[0].assets.links[] | select(.name | test("factory")) | .name] | first // empty')
-      [ -n "$fac" ] || { echo "release $tag links no factory image"; exit 1; }
+      # Resolve one named asset of this release to a validated registry URL.
+      # Exit 1 means the release does not link that name; exit 2 means it links
+      # it somewhere we refuse to fetch from.
+      asset_url() {
+        u=$(printf '%s' "$rel" | jq -r --arg n "$1" \
+              '[.[0].assets.links[] | select(.name == $n) | .url] | first // empty')
+        [ -n "$u" ] || return 1
+        validate_url "$u" "$1" || { echo "refusing $1: $u is not this project's registry copy" >&2; return 2; }
+        printf '%s' "$u"
+      }
+
+      fetch() { # name destpath
+        u=$(asset_url "$1") || return $?
+        mkdir -p "$(dirname "$2")"
+        get -o "$2" "$u"
+      }
+
+      # The factory asset carries the version in its name, so find it by
+      # pattern and then fetch it under the fixed name the manifest references.
+      # Requiring exactly one match matters: taking the first of several would
+      # pick by API order, so a stray second factory-named asset would decide
+      # silently what the flasher serves.
+      facs=$(printf '%s' "$rel" | jq -r '[.[0].assets.links[] | select(.name | test("factory")) | .name] | .[]')
+      n_facs=$(printf '%s\n' "$facs" | grep -c . || true)
+      [ "$n_facs" = "1" ] || { echo "release $tag links $n_facs factory images, expected exactly 1:"; printf '  %s\n' $facs; exit 1; }
+      fac=$facs
       img=public/firmware/esp-miner-factory.bin
       fetch "$fac" "$img" || { echo "could not fetch $fac from release $tag"; exit 1; }
       echo "  $fac -> esp-miner-factory.bin  $(wc -c < "$img") bytes"
 
-      # Verify against the release's own SHA256SUMS when it ships one. Written
-      # by sha256sum --binary, so the name column may carry a leading '*'.
-      if fetch SHA256SUMS sums.txt; then
-        want=$(awk -v n="$fac" '$2 == n || $2 == "*" n { print $1; exit }' sums.txt)
-        [ -n "$want" ] || { echo "$fac is not listed in SHA256SUMS"; exit 1; }
-        got=$(sha256sum "$img" | cut -d' ' -f1)
-        [ "$want" = "$got" ] || { echo "$fac does not match SHA256SUMS ($got != $want)"; exit 1; }
-        echo "  verified $fac against SHA256SUMS"
-        rm -f sums.txt
-      else
-        echo "  release $tag ships no SHA256SUMS; skipping checksum verification"
-      fi
+      # Integrity. Every published release ships SHA256SUMS, so a missing or
+      # unfetchable one is a hard failure: skipping on error would mean a
+      # transient 5xx, or deleting just this one link, silently turns
+      # verification off. Written by sha256sum --binary, so the name column
+      # may carry a leading '*'.
+      fetch SHA256SUMS sums.txt \
+        || { echo "release $tag ships no usable SHA256SUMS; refusing to publish unverified firmware"; exit 1; }
+      want=$(awk -v n="$fac" '$2 == n || $2 == "*" n { print $1; exit }' sums.txt)
+      [ -n "$want" ] || { echo "$fac is not listed in SHA256SUMS"; exit 1; }
+      got=$(sha256sum "$img" | cut -d' ' -f1)
+      [ "$want" = "$got" ] || { echo "$fac does not match SHA256SUMS ($got != $want)"; exit 1; }
+      echo "  verified $fac against SHA256SUMS"
+      rm -f sums.txt
+
+      # Identity. Catches a release whose binaries were built from another tree.
+      # If a future tag legitimately differs from the string compiled into the
+      # image, fix the release rather than loosening this: the job failing
+      # leaves the previous site up, which is the safe outcome.
+      grep -aq -- "$tag" "$img" || { echo "$fac does not contain the tag $tag; refusing to serve it"; exit 1; }
+      echo "  $fac carries $tag"
 
       jq --arg v "$tag" '.version = $v' public/manifest.json > public/manifest.json.new
       mv public/manifest.json.new public/manifest.json
@@ -87,8 +135,9 @@ pages:
   artifacts:
     paths:
       - public
+  # One rule, not four. CI_COMMIT_BRANCH is set for push, web, api and schedule
+  # pipelines alike, so this covers the documented post-release trigger while
+  # refusing to publish the site from a feature branch or a tag -- which four
+  # ORed rules did allow, because "source == web" matched any ref.
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == "web"
-    - if: $CI_PIPELINE_SOURCE == "api"
-    - if: $CI_PIPELINE_SOURCE == "schedule"

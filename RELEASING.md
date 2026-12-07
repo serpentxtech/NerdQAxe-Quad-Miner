@@ -30,16 +30,20 @@ Pushing code, binaries and `docs/manifest.json` does **not** update the device's
 API**, so until a release exists it keeps offering the previous version — and
 will happily "update" a user *backwards*.
 
+Create the release with **no assets attached**. Every binary goes to the package
+registry instead (see below); attaching one here puts it in the upload area and
+claims the asset-link name you need.
+
 ```bash
-glab release create <tag> <assets...> --repo decentralized-mining/NerdQAxe-Quad-Miner \
+glab release create <tag> --repo decentralized-mining/NerdQAxe-Quad-Miner \
   --ref <full-40-char-sha> --name "..." --notes-file notes.md
 ```
 
-**`esp-miner-NerdQAxe++.bin` cannot be attached that way.** GitLab rejects `+`
-in a release link's filepath (`400 Links filepath is in an invalid format`), and
-the filename cannot be changed because the device validates it against its own
-`deviceModel`. Upload that one file to the package registry and attach it as a
-link with no `filepath`:
+`esp-miner-NerdQAxe++.bin` carries one extra wrinkle on top of that. GitLab rejects
+`+` in a release link's *filepath* (`400 Links filepath is in an invalid format`),
+and the filename cannot be changed because the device validates it against its own
+`deviceModel`. So attach it as a link with no `filepath`, and percent-encode the `+`
+in the upload path only -- **not** inside `SHA256SUMS`, where the name is literal:
 
 ```bash
 glab api --method PUT --input esp-miner-NerdQAxe++.bin \
@@ -73,7 +77,7 @@ user who downloads them into one directory can run `sha256sum -c SHA256SUMS`:
 
 ```bash
 cd <staging-dir>
-sha256sum -b *.bin | sort -k2 > SHA256SUMS
+sha256sum -b *.bin | LC_ALL=C sort -k2 > SHA256SUMS
 ```
 
 Then upload and link it like any other asset. Three things matter:
@@ -91,9 +95,17 @@ Note the name column will read `*esp-miner-NerdQAxe++.bin` with the literal
 has to be `%2B`; inside the sums file it stays literal.
 
 The pages job reads this asset and verifies the factory image against it before
-building the site, so a corrupted or swapped upload cannot reach the flasher. It
-is optional there: a release without `SHA256SUMS` logs that it is skipping the
-check, which is what keeps v0.1.11 and earlier building.
+building the site. **It is required, not optional.** Both published releases were
+backfilled, so a release without a fetchable `SHA256SUMS` now fails the job instead
+of deploying an unverified image. Treating a fetch error as "no sums" would have
+meant that a transient 5xx, or deleting just that one asset link, silently turned
+verification off.
+
+Be precise about what this buys. It catches corruption in transit and a stale-build
+mix-up. It does **not** stop someone who can already write this registry, because the
+sums file lives there too. And it says nothing about whether the binary is what the
+tag claims -- checksums prove bytes, not provenance. The job's separate identity
+check covers that by requiring the tag string to appear inside the image.
 
 ## 4. Refresh the web flasher
 
@@ -113,14 +125,21 @@ it picked up the previous release. Trigger a pipeline once the release is up:
 glab api --method POST "projects/89926810/pipeline" -f ref=main
 ```
 
-The job picks the single asset whose name contains `factory` and refuses any
-link outside
-`https://gitlab.com/api/v4/projects/89926810/packages/generic/firmware/`, for
-the same reason the device-side allowlist does: Pages would be serving a
-stranger's upload from our own origin. It also checks that image against the
-release's `SHA256SUMS` when one is published. A release with no factory image, or one
-linked from elsewhere, fails the job rather than publishing a stale or untrusted
-site, and the previous deploy stays up.
+The job requires **exactly one** asset whose name contains `factory`, and fails if
+the release links none or several -- taking the first of several would let API order
+decide silently what the flasher serves.
+
+It then accepts that asset only from
+`https://gitlab.com/api/v4/projects/89926810/packages/generic/firmware/<ver>/<name>`,
+for the same reason the device-side allowlist exists: Pages would otherwise serve a
+stranger's upload from our own origin. A prefix test alone is not enough, because
+curl resolves `../` before sending, so the job requires the tail after that prefix to
+be exactly `<numeric version>/<the asset name it asked for>` and runs curl with
+`--path-as-is --max-redirs 0`.
+
+Finally it checks the image against the release's `SHA256SUMS` and requires the tag
+string to appear inside the image. Any of these failing fails the job rather than
+publishing a stale or untrusted site, and the previous deploy stays up.
 
 The manifest flashes one part at offset 0 rather than the five it used to name.
 The factory image is a full-flash image -- bootloader at 0, partition table at
@@ -147,6 +166,11 @@ frontend already pointed here, and every Install-from-release failed with
 only place the device trusts:
 
     https://gitlab.com/api/v4/projects/<id>/packages/generic/firmware/<ver>/<file>
+
+`<ver>` is **the tag with its `v` stripped**, not the tag itself: `v0.1.11` is
+published under `0.1.11`. (The Dual-Pool repo's `SerpentX-DualPool-1.12` likewise
+goes under `1.12`.) Using the full tag 404s on download, and the pages job refuses
+the link because the version segment is not numeric.
 
 Attaching a file with `glab release create <tag> file.bin` is *not* enough. That
 puts it in the project upload area and links it as
