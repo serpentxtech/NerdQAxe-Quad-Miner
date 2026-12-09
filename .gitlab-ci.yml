@@ -200,8 +200,14 @@ pages:
       # bytes at its offset. That ties it to an image whose identity was just
       # proven above, so a stale app or a mismatched www cannot ride along on
       # a valid checksum.
+      # head then tail, not tail then head: the job runs under pipefail, and
+      # "tail | head -c" kills tail with SIGPIPE as soon as head has enough,
+      # which fails the comparison on identical bytes. Here every reader
+      # consumes its whole input, so only a real difference (cmp -s exiting
+      # early) can fail it.
       same_as_slice() { # part factory offset
-        tail -c +$(( $3 + 1 )) "$2" | head -c "$(wc -c < "$1")" | cmp -s - "$1"
+        slice_len=$(wc -c < "$1")
+        head -c $(( $3 + slice_len )) "$2" | tail -c "$slice_len" | cmp -s - "$1"
       }
       # otadata blanked to 0xFF is "no OTA slot chosen", which makes the
       # bootloader boot the app just written at 0x10000. It is what ESP-IDF's
