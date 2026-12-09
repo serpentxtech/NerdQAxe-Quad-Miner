@@ -56,7 +56,7 @@ pages:
     - mkdir -p public
     # Only what the page needs, so nothing else that lands in docs/ is served
     # from the flasher's origin by accident.
-    - cp docs/index.html docs/manifest.json public/
+    - cp docs/index.html docs/manifest.json docs/manifest-update.json public/
     - cp -a docs/vendor public/
     # The vendored esp-web-tools is the code that drives the serial port. Check
     # it against the sums committed beside it, so a hand edit that does not
@@ -164,7 +164,6 @@ pages:
       got=$(sha256sum "$img" | cut -d' ' -f1)
       [ "$want" = "$got" ] || { echo "$fac does not match SHA256SUMS ($got != $want)"; exit 1; }
       echo "  verified $fac against SHA256SUMS"
-      rm -f sums.txt
 
       # Read each image's version from its ESP-IDF app descriptor instead of
       # grepping for it. In a factory image the app starts at 0x10000 and opens
@@ -189,6 +188,42 @@ pages:
       got=$(app_version "$img") || { echo "$fac has no ESP-IDF app descriptor at 0x10020; refusing to serve it"; exit 1; }
       [ "$got" = "$ver" ] || { echo "$fac reports version '$got', but firmware/version.txt at $tag says '$ver'; refusing to serve it"; exit 1; }
       echo "  $fac app version is $ver"
+
+      # Keep-settings parts. A web flash of the factory image rewrites the whole
+      # chip, settings partition (nvs, 0x9000) included, so WiFi, clocks and
+      # pools are lost whether or not the user ticks "erase". The *-update
+      # manifests write only the app (0x10000), the web UI (0x410000) and a
+      # blank otadata (0xF10000), and never touch nvs.
+      #
+      # Each part is checked against SHA256SUMS like everything else, and then
+      # against the factory image it belongs with: it must equal that image's
+      # bytes at its offset. That ties it to an image whose identity was just
+      # proven above, so a stale app or a mismatched www cannot ride along on
+      # a valid checksum.
+      same_as_slice() { # part factory offset
+        tail -c +$(( $3 + 1 )) "$2" | head -c "$(wc -c < "$1")" | cmp -s - "$1"
+      }
+      # otadata blanked to 0xFF is "no OTA slot chosen", which makes the
+      # bootloader boot the app just written at 0x10000. It is what ESP-IDF's
+      # own ota_data_initial.bin contains. Generated rather than released, and
+      # then checked against each factory image so a layout change fails here.
+      ota=public/firmware/$tag/ota_data_initial.bin
+      head -c 8192 /dev/zero | tr '\000' '\377' > "$ota"
+      same_as_slice "$ota" "$img" $((0xF10000)) \
+        || { echo "$fac has something other than blank otadata at 0xF10000; refusing to build the update manifest"; exit 1; }
+      # Fetched under fixed names: the release's are esp-miner-NerdQAxe++.bin
+      # (a '+' is best kept out of a site path) and www.bin.
+      for spec in "esp-miner-NerdQAxe++.bin:esp-miner.bin:$((0x10000))" "www.bin:www.bin:$((0x410000))"; do
+        n=${spec%%:*}; r=${spec#*:}; out=${r%%:*}; off=${r#*:}
+        f=public/firmware/$tag/$out
+        fetch "$n" "$f" || { echo "could not fetch $n from release $tag"; exit 1; }
+        want=$(awk -v n="$n" '$2 == n || $2 == "*" n { print $1; exit }' sums.txt)
+        [ -n "$want" ] || { echo "$n is not listed in SHA256SUMS"; exit 1; }
+        [ "$want" = "$(sha256sum "$f" | cut -d' ' -f1)" ] || { echo "$n does not match SHA256SUMS"; exit 1; }
+        same_as_slice "$f" "$img" "$off" || { echo "$n is not the same bytes as $fac at offset $off; refusing to serve it"; exit 1; }
+        echo "  $n verified, and identical to $fac at $off"
+      done
+      rm -f sums.txt
 
       # The committed manifest carries the untagged path; the tag is inserted
       # here, alongside the version, so the two can never disagree.
@@ -218,11 +253,19 @@ pages:
             else error("unexpected manifest path: " + .) end
           )' public/manifest.json > public/manifest.json.new
       mv public/manifest.json.new public/manifest.json
+      jq --arg v "$tag" '
+        .version = $v
+        | .builds[].parts[].path |= (
+            if startswith("./firmware/")
+            then "./firmware/" + $v + "/" + ltrimstr("./firmware/")
+            else error("unexpected manifest path: " + .) end
+          )' public/manifest-update.json > public/manifest-update.json.new
+      mv public/manifest-update.json.new public/manifest-update.json
 
       # Then prove each rewritten path resolves. A renamed asset, or an image
       # that never got fetched, would otherwise publish a flasher whose
       # download 404s -- the very failure the tagged path is meant to keep rare.
-      for p in $(jq -r '.builds[].parts[].path' public/manifest.json); do
+      for p in $(jq -r '.builds[].parts[].path' public/manifest.json public/manifest-update.json); do
         case "$p" in
           "./firmware/$tag/"*) ;;
           *) echo "manifest names $p, which is not under ./firmware/$tag/"; exit 1 ;;

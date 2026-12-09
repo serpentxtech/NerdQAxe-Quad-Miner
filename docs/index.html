@@ -53,6 +53,8 @@
     }
     .muted { color: #8a88b0; font-size: 0.9rem; }
     .unsupported { color: #ffb4b4; }
+    .fresh { margin-top: 18px; padding-top: 14px; border-top: 1px solid #34315a; }
+    .fresh esp-web-install-button { --esp-tools-button-color: #4a4475; }
   </style>
 </head>
 <body>
@@ -61,9 +63,9 @@
     <p class="sub">Mine up to 4 pools at once on a NerdQAxe++ &mdash; open source.</p>
 
     <div class="card flash-cta">
-      <p><strong>Flash a fresh device from your browser</strong> (no tools to install).</p>
-      <esp-web-install-button manifest="./manifest.json">
-        <button slot="activate">Connect &amp; Flash</button>
+      <p><strong>Flash from your browser</strong> (no tools to install).</p>
+      <esp-web-install-button manifest="./manifest-update.json">
+        <button slot="activate">Update &mdash; keep settings</button>
         <span slot="unsupported" class="unsupported">
           Your browser can't do Web Serial. Use Chrome or Edge on desktop, or flash with esptool.
         </span>
@@ -71,10 +73,33 @@
           Web Serial needs a secure (https) page and permission to access the serial port.
         </span>
       </esp-web-install-button>
+      <div class="fresh">
+      <esp-web-install-button manifest="./manifest.json">
+        <button slot="activate">Fresh install / recovery</button>
+        <span slot="unsupported" class="unsupported">
+          Your browser can't do Web Serial. Use Chrome or Edge on desktop, or flash with esptool.
+        </span>
+        <span slot="not-allowed" class="unsupported">
+          Web Serial needs a secure (https) page and permission to access the serial port.
+        </span>
+      </esp-web-install-button>
+      </div>
       <p class="muted" style="margin-top: 14px;">
         Requires Chrome or Edge on desktop. Plug the NerdQAxe++ in with a USB-C data cable,
-        click the button, pick the serial port, and confirm. This does a full flash.
+        click a button, pick the serial port, and confirm.
       </p>
+    </div>
+
+    <h2>Which button?</h2>
+    <div class="note">
+      <strong>Update &mdash; keep settings</strong> is for a miner that already works. It writes only the
+      firmware and the web interface, so your <strong>WiFi, clocks, fan settings and pools are kept</strong>
+      and the miner comes back at its usual address. When asked whether to erase the device,
+      <strong>leave &ldquo;Erase device&rdquo; unticked</strong>: ticking it wipes every setting.
+    </div>
+    <div class="note">
+      <strong>Fresh install / recovery</strong> rewrites the whole chip and resets every setting, including
+      WiFi. Use it for a new board, one running other firmware, or one that will not boot.
     </div>
 
     <div class="note">
@@ -86,9 +111,9 @@
       <a href="https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases/permalink/latest">latest release</a>.
     </div>
 
-    <h2>After flashing</h2>
+    <h2>After a fresh install</h2>
     <div class="note">
-      <strong>The device will drop off your network &mdash; this is normal.</strong> A full flash erases
+      <strong>The device will drop off your network &mdash; this is normal.</strong> A fresh install erases
       saved settings, including WiFi, so the miner will <em>not</em> come back at its old IP address. It
       boots into a temporary setup access point instead. This is expected, not a brick.
     </div>

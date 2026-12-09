@@ -123,6 +123,20 @@ never claim a version it is not serving. (`docs/manifest.json` carries
 `"version": "unreleased"` in the tree for that reason -- only the built site
 names a real one.)
 
+**Two buttons per device.** A factory image covers the whole chip, settings
+partition (nvs at `0x9000`) included, so flashing one resets WiFi, clocks and
+pools whether or not the user ticks "erase". The `*-update` manifest write
+only the app at `0x10000`, the web UI at `0x410000` and a blank (`0xFF`)
+otadata at `0xF10000`, which makes the bootloader boot the new app instead of
+an older OTA slot, and never touch nvs. The job fetches those parts from the
+release, checks them against `SHA256SUMS`, and requires each to be
+byte-identical to its factory image at that offset, so the release's
+OTA assets must come from the same build as its factory image.
+
+They set `new_install_prompt_erase`, because without it esp-web-tools erases
+the whole chip first. The user then gets an "Erase device" checkbox,
+unticked by default; the page tells them to leave it so.
+
 Pages sends `Cache-Control: max-age=600` and the manifest URL is fixed, so for up to
 ten minutes after a deploy a returning browser can still hold the previous manifest.
 The image is published under `firmware/<tag>/`, and only the current tag's directory
