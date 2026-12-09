@@ -127,4 +127,24 @@ describe('GithubUpdateService', () => {
     expect(out[0].assets).toEqual([]);
     expect(out[0].body).toBe('');
   });
+  it('gives different releases different ids', () => {
+    let out: GithubRelease[] = [];
+    service.getReleases().subscribe(r => (out = r));
+    httpMock.expectOne(r => r.url.includes('/releases')).flush([
+      gitlabRelease('v0.1.11'),
+      gitlabRelease('v0.1.10'),
+      gitlabRelease('v0.1.11-rc1'),
+    ]);
+    const ids = out.map(r => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  describe('compareVersions', () => {
+    it('compares v-prefixed tags numerically', () => {
+      expect(service.compareVersions('v0.1.11', 'v0.1.10')).toBe(1);
+      expect(service.compareVersions('v0.1.9', 'v0.1.10')).toBe(-1);
+      expect(service.compareVersions('v0.1.11', 'v0.1.11')).toBe(0);
+      expect(service.compareVersions('v0.1.10', 'v1.0.0')).toBe(-1);
+    });
+  });
 });

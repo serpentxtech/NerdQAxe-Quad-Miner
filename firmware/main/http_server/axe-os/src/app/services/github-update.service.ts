@@ -122,9 +122,12 @@ export class GithubUpdateService {
         // pinned to this project's numeric id (see ALLOWED_FW_URL_PREFIXES in
         // handler_ota_factory.cpp, and the reason the project upload area is
         // NOT trusted). For a registry asset `url` is exactly that, and it
-        // answers without a redirect; direct_asset_url is a namespace path
-        // that 302s. An asset published anywhere else will be listed here and
-        // then refused by the device.
+        // answers without a redirect, which matters because the device refuses
+        // redirects. For these links `direct_asset_url` currently equals `url`;
+        // it only differs when a link is given a `filepath`, and then it is a
+        // /-/releases/ path that redirects and the device would refuse it. An
+        // asset published anywhere else will be listed here and then refused
+        // by the device.
         browser_download_url: l.url,
         // GitLab asset links carry no size, and nothing in the UI reads it.
         size: 0
@@ -206,16 +209,28 @@ export class GithubUpdateService {
   }
 
   /**
+   * The numeric part of a version or tag, e.g. [1, 12] for
+   * "SerpentX-DualPool-1.12" and [0, 1, 11] for "v0.1.11".
+   *
+   * Takes the trailing dotted number, after dropping any prerelease suffix.
+   * Splitting the whole string on '.' -- what this used to do -- turns
+   * "SerpentX-DualPool-1.12" into ["SerpentX-DualPool-1", "12"], and parseInt
+   * of the first part is NaN, so the major version was silently read as 0 and
+   * a device on 1.12 would have called 2.0 older than itself.
+   */
+  private versionNumbers(v: string): number[] {
+    const base = v.trim().replace(/-(rc|alpha|beta|pre)[0-9.]*$/i, '');
+    const m = base.match(/(\d+(?:\.\d+)*)$/);
+    return m ? m[1].split('.').map(p => parseInt(p, 10)) : [];
+  }
+
+  /**
    * Compare two semantic versions
    * Returns: 1 if v1 > v2, -1 if v1 < v2, 0 if equal
    */
   public compareVersions(v1: string, v2: string): number {
-    // Remove 'v' prefix if present
-    const cleanV1 = v1.replace(/^v/, '');
-    const cleanV2 = v2.replace(/^v/, '');
-
-    const parts1 = cleanV1.split('.').map(p => parseInt(p) || 0);
-    const parts2 = cleanV2.split('.').map(p => parseInt(p) || 0);
+    const parts1 = this.versionNumbers(v1);
+    const parts2 = this.versionNumbers(v2);
 
     for (let i = 0; i < Math.max(parts1.length, parts2.length); i++) {
       const p1 = parts1[i] || 0;

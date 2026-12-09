@@ -147,49 +147,49 @@ esp_err_t FactoryOTAUpdate::http_skip_chunks(esp_http_client_handle_t &client, i
 
 esp_err_t FactoryOTAUpdate::follow_redirect(esp_http_client_handle_t client, char *url, int url_len, redirect_ctx_t *ctx)
 {
-    const int max_hops = 8;
-    for (int hop = 0; hop < max_hops; ++hop) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_http_client_set_url(client, url));
+    // Exactly one request; a redirect is refused, not followed.
+    //
+    // This used to follow up to 8 hops, copying each Location header straight
+    // into `url`. That suited GitHub, whose release assets 302 to a CDN, but
+    // is_safe_firmware_url() only ever validated the URL the client sent: a
+    // Location is chosen by the server, can name any host or scheme, and was
+    // never re-checked, so a redirect could carry the download off the
+    // allowlisted prefix. The GitLab package registry answers asset URLs
+    // directly (200, or 206 for a range), measured for every published
+    // factory image, so there is nothing legitimate to follow. If GitLab ever
+    // starts redirecting, this fails loudly with the target in the log rather
+    // than flashing from wherever it points.
+    (void) url_len;
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_http_client_set_url(client, url));
 
-        ctx->loc[0] = '\0';
-        ctx->capture = true;
+    ctx->loc[0] = '\0';
+    ctx->capture = true;
 
-        esp_err_t err = esp_http_client_open(client, 0);
-        if (err != ESP_OK) {
-            ctx->capture = false;
-            ESP_LOGE(TAG, "open failed: %s", esp_err_to_name(err));
-            return err;
-        }
-
-        (void) esp_http_client_fetch_headers(client);
-        int status = esp_http_client_get_status_code(client);
+    esp_err_t err = esp_http_client_open(client, 0);
+    if (err != ESP_OK) {
         ctx->capture = false;
-
-        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-            if (!ctx->loc[0]) {
-                ESP_LOGE(TAG, "Location header missing");
-                esp_http_client_close(client);
-                return ESP_ERR_INVALID_RESPONSE;
-            }
-            // GitHub/codeload send absolute URLs in Location -> just copy
-            strlcpy(url, ctx->loc, (size_t) url_len);
-
-            esp_http_client_close(client);
-            continue; // next hop
-        }
-
-        if (status != 200 && status != 206) {
-            ESP_LOGE(TAG, "unexpected status: %d", status);
-            esp_http_client_close(client);
-            return ESP_FAIL;
-        }
-
-        // OK: keep connection open for body streaming
-        return ESP_OK;
+        ESP_LOGE(TAG, "open failed: %s", esp_err_to_name(err));
+        return err;
     }
 
-    ESP_LOGE(TAG, "too many redirects");
-    return ESP_ERR_INVALID_RESPONSE;
+    (void) esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    ctx->capture = false;
+
+    if (status >= 300 && status < 400) {
+        ESP_LOGE(TAG, "refusing redirect (status %d) to %s", status, ctx->loc[0] ? ctx->loc : "(no Location)");
+        esp_http_client_close(client);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    if (status != 200 && status != 206) {
+        ESP_LOGE(TAG, "unexpected status: %d", status);
+        esp_http_client_close(client);
+        return ESP_FAIL;
+    }
+
+    // OK: keep connection open for body streaming
+    return ESP_OK;
 }
 
 esp_err_t FactoryOTAUpdate::do_www_update(uint8_t *data)
@@ -530,37 +530,76 @@ void FactoryOTAUpdate::task()
 }
 
 // --- Helper: validate the URL points at this fork's own release assets
+//
+// Positive validation: the URL is accepted only if it has exactly the shape a
+// release asset has, and everything else is refused by not being in the
+// accepted set. An earlier version did the opposite -- it refused "../",
+// "/..", "%2e%2e" and "%2E%2E" and accepted the rest -- and that was
+// bypassable: gitlab.com decodes and resolves the mixed spellings (".%2e",
+// "%2e.", "%2e%2E", "%2E%2e") server-side, so a URL that began with the
+// allowed prefix could still reach any path on the host, including another
+// project's registry and the uploads area the prefix exists to exclude.
+// Measured against gitlab.com, Dec 2026.
+//
+// After the prefix the URL must be exactly "<version>/<asset name>":
+//   version  digits and dots, starting and ending with a digit, no ".."
+//   name     [A-Za-z0-9._+-], not starting with '.', no ".."
+// So '%', '?', '#', '\\', a second '/', control characters and non-ASCII are
+// all refused without being listed. This is the same shape the pages job's
+// validate_url accepts in .gitlab-ci.yml; keep the two in step.
 static bool is_safe_firmware_url(const char *url)
 {
     if (!url)
         return false;
 
-    // Must begin with one of the allowed, project-pinned prefixes.
-    bool prefix_ok = false;
+    // Real asset URLs are ~120 bytes; anything near URL_SIZE is not one.
+    if (strnlen(url, 512) >= 512)
+        return false;
+
+    // Must begin with one of the allowed, project-pinned prefixes. Exact
+    // match: the path is case-sensitive, so a case-folded prefix is not ours.
+    const char *tail = nullptr;
     for (size_t i = 0; i < sizeof(ALLOWED_FW_URL_PREFIXES) / sizeof(ALLOWED_FW_URL_PREFIXES[0]); i++) {
         const char *prefix = ALLOWED_FW_URL_PREFIXES[i];
-        if (strncasecmp(url, prefix, strlen(prefix)) == 0) {
-            prefix_ok = true;
+        size_t n = strlen(prefix);
+        if (strncmp(url, prefix, n) == 0) {
+            tail = url + n;
             break;
         }
     }
-    if (!prefix_ok)
+    if (!tail)
         return false;
 
-    // Reject traversal and encoded traversal
-    if (strstr(url, "../") || strstr(url, "/..") || strstr(url, "%2e%2e") || strstr(url, "%2E%2E"))
+    // <version>/
+    const char *ver = tail;
+    const char *p = ver;
+    while (*p && *p != '/') {
+        if (!((*p >= '0' && *p <= '9') || *p == '.'))
+            return false;
+        ++p;
+    }
+    size_t vlen = (size_t) (p - ver);
+    if (*p != '/' || vlen == 0)
         return false;
-
-    // Reject backslashes (avoid weird normalization)
-    if (strchr(url, '\\'))
+    if (ver[0] == '.' || ver[vlen - 1] == '.')
         return false;
-
-    // Reject control chars
-    for (const char *q = url; *q; ++q) {
-        unsigned char c = (unsigned char) *q;
-        if (c < 0x20 || c == 0x7F)
+    for (size_t i = 0; i + 1 < vlen; ++i) {
+        if (ver[i] == '.' && ver[i + 1] == '.')
             return false;
     }
+
+    // <asset name> -- runs to the end of the string, so a second '/' fails here
+    const char *name = ++p;
+    for (; *p; ++p) {
+        char c = *p;
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                  c == '+' || c == '-';
+        if (!ok)
+            return false;
+    }
+    size_t nlen = (size_t) (p - name);
+    if (nlen == 0 || name[0] == '.' || strstr(name, ".."))
+        return false;
 
     return true;
 }
@@ -683,7 +722,10 @@ bool FactoryOTAUpdate::trigger(const char *url, bool keep_config)
 
 /*
  * Handle OTA update from a release-asset URL
- * Expects JSON body: {"url": "https://gitlab.com/-/project/89926810/uploads/..."}
+ * Expects JSON body:
+ *   {"url": "https://gitlab.com/api/v4/projects/89926810/packages/generic/firmware/<version>/<factory asset>"}
+ * Only that package-registry shape is accepted; see is_safe_firmware_url(). (Not
+ * the /-/project/89926810/uploads/ form: that area is writable by any signed-in user.)
  */
 esp_err_t POST_OTA_update_from_url(httpd_req_t *req)
 {
