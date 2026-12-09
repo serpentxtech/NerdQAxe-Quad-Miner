@@ -30,12 +30,22 @@
 # not provenance. It reads version.txt rather than testing the tag so that the
 # check stays honest if the two ever differ.
 #
+# The image is published under public/firmware/<tag>/, and the manifest is
+# rewritten to match -- see the manifest step at the end of the job for why the
+# path carries the tag.
+#
 # Publishing a release does not start a pipeline, so trigger one afterwards to
 # pick the new firmware up. See RELEASING.md.
 
 pages:
   stage: deploy
-  image: alpine:latest
+  # Pinned by digest, not :latest. This job decides which bytes reach a
+  # USB-attached miner, so the thing that fetches and verifies them should not
+  # change under us without a commit. Tag and digest are both given: the tag is
+  # for people reading this, the digest is what actually gets resolved. To
+  # bump, take the new manifest-list digest from
+  #   docker buildx imagetools inspect alpine:<version>
+  image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   before_script:
     - apk add --no-cache curl jq
   script:
@@ -59,6 +69,15 @@ pages:
       rel=$(get "$api/releases?per_page=1")
       tag=$(printf '%s' "$rel" | jq -r '.[0].tag_name // empty')
       [ -n "$tag" ] || { echo "no release to serve firmware from"; exit 1; }
+
+      # The tag becomes a path segment under public/firmware/, so it has to be
+      # usable as one. Our own releases always are, but this is the only value
+      # in the job that arrives from the API and then goes into a path, and a
+      # tag bearing ".." or "/" would write outside the directory.
+      case "$tag" in
+        -*|*[!A-Za-z0-9._-]*) echo "refusing tag '$tag': not usable as a path segment"; exit 1 ;;
+      esac
+      case "$tag" in *..*) echo "refusing tag '$tag': not usable as a path segment"; exit 1 ;; esac
       echo "serving firmware from release $tag"
 
       # A prefix test alone is bypassable: curl normalises "../" before
@@ -103,7 +122,7 @@ pages:
       n_facs=$(printf '%s\n' "$facs" | grep -c . || true)
       [ "$n_facs" = "1" ] || { echo "release $tag links $n_facs factory images, expected exactly 1:"; printf '  %s\n' $facs; exit 1; }
       fac=$facs
-      img=public/firmware/esp-miner-factory.bin
+      img=public/firmware/$tag/esp-miner-factory.bin
       fetch "$fac" "$img" || { echo "could not fetch $fac from release $tag"; exit 1; }
       echo "  $fac -> esp-miner-factory.bin  $(wc -c < "$img") bytes"
 
@@ -130,9 +149,43 @@ pages:
       grep -aq -- "$ver" "$img" || { echo "$fac does not carry $ver, the version at $tag; refusing to serve it"; exit 1; }
       echo "  $fac carries $ver"
 
-      jq --arg v "$tag" '.version = $v' public/manifest.json > public/manifest.json.new
+      # The committed manifest carries the untagged path; the tag is inserted
+      # here, alongside the version, so the two can never disagree.
+      #
+      # Why the path carries the tag at all: Pages serves with max-age=600 and
+      # the manifest URL is fixed, so for up to ten minutes after a release a
+      # returning browser can still be holding the previous manifest. While
+      # firmware sat at a fixed path, that manifest pointed at a file that had
+      # been replaced, and the page would quietly flash the previous release's
+      # bytes. Under a tagged path it asks for a directory this deployment does
+      # not have, so ESP Web Tools fails the download visibly and a reload
+      # fixes it. This does not shorten the window -- it makes it loud instead
+      # of silent, which is the part that mattered.
+      #
+      # startswith/ltrimstr rather than a regex sub, and error() rather than a
+      # quiet no-op: if the committed path shape ever changes, this should stop
+      # the pipeline, not publish a manifest pointing somewhere arbitrary.
+      jq --arg v "$tag" '
+        .version = $v
+        | .builds[].parts[].path |= (
+            if startswith("./firmware/")
+            then "./firmware/" + $v + "/" + ltrimstr("./firmware/")
+            else error("unexpected manifest path: " + .) end
+          )' public/manifest.json > public/manifest.json.new
       mv public/manifest.json.new public/manifest.json
-      echo "manifest now names $tag"
+
+      # Then prove each rewritten path resolves. A renamed asset, or an image
+      # that never got fetched, would otherwise publish a flasher whose
+      # download 404s -- the very failure the tagged path is meant to keep rare.
+      for p in $(jq -r '.builds[].parts[].path' public/manifest.json); do
+        case "$p" in
+          "./firmware/$tag/"*) ;;
+          *) echo "manifest names $p, which is not under ./firmware/$tag/"; exit 1 ;;
+        esac
+        [ -f "public/${p#./}" ] || { echo "manifest names $p, which the site does not contain"; exit 1; }
+        echo "  manifest -> $p"
+      done
+      echo "manifest now names $tag and points under ./firmware/$tag/"
     - echo "site contents:" && find public -type f | sort
   artifacts:
     paths:
