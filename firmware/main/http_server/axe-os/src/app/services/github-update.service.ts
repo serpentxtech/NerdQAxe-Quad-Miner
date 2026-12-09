@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable, EMPTY } from 'rxjs';
-import { map, expand, scan, takeWhile, last } from 'rxjs/operators';
+import { map, expand, scan, last } from 'rxjs/operators';
 
 // NAMING: this fork is hosted on GitLab, but the service class and the
 // release/asset interfaces below keep their original GitHub names, because the
@@ -25,6 +25,8 @@ export interface GithubRelease {
   published_at: string;
   assets: GithubAsset[];
   isLatest?: boolean;
+  /** GitLab's upcoming_release: the release date is still in the future. */
+  upcoming?: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ interface GitlabRelease {
   description: string | null;
   released_at: string;
   created_at: string;
+  upcoming_release?: boolean;
   assets?: { links?: GitlabAssetLink[] };
 }
 
@@ -114,6 +117,7 @@ export class GithubUpdateService {
       prerelease: GithubUpdateService.PRERELEASE_TAG.test(r.tag_name),
       body: r.description ?? '',
       published_at: r.released_at || r.created_at,
+      upcoming: r.upcoming_release === true,
       assets: links.map(l => ({
         id: this.stableId(`${r.tag_name}/${l.name}`),
         name: l.name,
@@ -155,8 +159,10 @@ export class GithubUpdateService {
   ): Observable<GithubRelease[]> {
     // toRelease() already folded the tag check into `prerelease`, so this is
     // now the one place the distinction is made.
+    // An upcoming release (release date still in the future) is not out yet,
+    // so it is never offered, in either list.
     const matchesType = (r: GithubRelease) =>
-      includePrereleases ? r.prerelease : !r.prerelease;
+      !r.upcoming && (includePrereleases ? r.prerelease : !r.prerelease);
 
     // start with page 1
     return this.fetchReleasePage(1, perPage).pipe(
@@ -176,12 +182,16 @@ export class GithubUpdateService {
         const filtered = releases.filter(matchesType);
         return acc.concat(filtered);
       }, [] as GithubRelease[]),
-      // keep collecting until we have enough
-      takeWhile(acc => acc.length < targetCount, true),
-      // emit the last accumulated array
+      // Read every page (up to maxPages) before choosing. This used to stop
+      // as soon as targetCount releases had arrived, which kept the first ten
+      // by DATE, so a higher version listed further down was never seen.
       last(),
-      // cap at the requested count
-      map(acc => acc.slice(0, targetCount))
+      // Highest version first, then cap. Array sort is stable, so releases
+      // whose numbers compare equal (1.13-rc1 and 1.13-rc2) keep GitLab's
+      // newest-first order.
+      map(acc => [...acc]
+        .sort((a, b) => this.compareVersions(b.tag_name, a.tag_name))
+        .slice(0, targetCount))
     );
   }
 
@@ -190,14 +200,16 @@ export class GithubUpdateService {
    *  - up to 10 stable releases (includePrereleases = false)
    *  - up to 10 prereleases (includePrereleases = true)
    *
-   * Pages are loaded until enough releases of the requested type are found or
-   * there are none left.
+   * Every page is read (up to 10 of 50), and the list comes back highest
+   * version first.
    */
   public getReleases(includePrereleases = false): Observable<GithubRelease[]> {
-    // GitLab returns releases newest-first (by released_at), so the first
-    // stable entry IS the latest stable release. That drops the second request
-    // the GitHub version needed: GitLab has no /releases/latest that returns
-    // the release as JSON, only a redirect to the release page.
+    // "Latest" is the highest stable VERSION, which is the first entry now
+    // that loadReleasesOfType sorts by version. GitLab lists releases by
+    // released_at, and that is not the same thing: a deleted-and-recreated or
+    // back-dated older release sorts first by date. Reading it off the sorted
+    // list also saves the second request the GitHub version needed; GitLab
+    // has no /releases/latest that returns JSON, only a redirect.
     return this.loadReleasesOfType(includePrereleases, 10, 10, 50).pipe(
       map((releases: GithubRelease[]) =>
         releases.map((r, i) => ({

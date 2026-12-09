@@ -109,6 +109,45 @@ describe('GithubUpdateService', () => {
     expect(out.map(r => !!r.isLatest)).toEqual([true, false]);
   });
 
+  it('flags the highest version as latest, not the newest by date', () => {
+    let out: GithubRelease[] = [];
+    service.getReleases().subscribe(r => (out = r));
+    // Listed newest released_at first, as GitLab does: an older release that
+    // was recreated would sort to the top here.
+    httpMock.expectOne(r => r.url.includes('/releases')).flush([
+      gitlabRelease('v0.1.9'),
+      gitlabRelease('v0.1.11'),
+      gitlabRelease('v0.1.10'),
+    ]);
+    expect(out.map(r => r.tag_name)).toEqual(['v0.1.11', 'v0.1.10', 'v0.1.9']);
+    expect(out.map(r => !!r.isLatest)).toEqual([true, false, false]);
+  });
+
+  it('never offers an upcoming release', () => {
+    let out: GithubRelease[] = [];
+    service.getReleases().subscribe(r => (out = r));
+    httpMock.expectOne(r => r.url.includes('/releases')).flush([
+      gitlabRelease('v0.2.0', { upcoming_release: true }),
+      gitlabRelease('v0.1.10'),
+    ]);
+    expect(out.map(r => r.tag_name)).toEqual(['v0.1.10']);
+    expect(out[0].isLatest).toBeTrue();
+  });
+
+  it('reads every page before choosing the latest', () => {
+    let out: GithubRelease[] = [];
+    service.getReleases().subscribe(r => (out = r));
+    // A full first page (50) used to satisfy the 10 wanted and stop the
+    // fetch, so the higher version on page 2 was never seen.
+    const page1 = Array.from({ length: 50 }, (_, i) => gitlabRelease('v0.0.' + (i + 1)));
+    httpMock.expectOne(r => r.url.includes('page=1')).flush(page1);
+    httpMock.expectOne(r => r.url.includes('page=2')).flush([gitlabRelease('v0.2.0')]);
+    expect(out.length).toBe(10);
+    expect(out[0].tag_name).toBe('v0.2.0');
+    expect(out[0].isLatest).toBeTrue();
+    expect(out[1].tag_name).toBe('v0.0.50');
+  });
+
   it('gives the same release a stable id across refetches', () => {
     const ids: number[] = [];
     for (let i = 0; i < 2; i++) {
