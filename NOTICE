@@ -43,6 +43,12 @@ licenses; the GPL-3.0 grant above does not relicense them:
                                       of the public test chains published at
                                       emudhra.we-have-a-problem.com. Public
                                       certificates only, no private keys.
+  docs/vendor/esp-web-tools-*/        esp-web-tools, Copyright (C) the ESPHome
+                                      maintainers and contributors — Apache
+                                      License 2.0. Unmodified files from the
+                                      npm package, served by the web flasher;
+                                      that directory holds the license text and
+                                      PROVENANCE.md.
 
 The following are GPL-3.0, like the tree they sit in, but originate upstream
 rather than with this project:

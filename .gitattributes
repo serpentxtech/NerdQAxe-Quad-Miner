@@ -5,3 +5,8 @@
 **/certificates/*.pem       -text
 **/certificates/*.sha256    -text
 **/certificates/test/*.zip  binary
+
+# Vendored third-party web code. The pages job checks these files against their
+# SHA256SUMS before publishing, so they must reach the CI checkout byte for
+# byte: no line-ending conversion.
+docs/vendor/**              -text

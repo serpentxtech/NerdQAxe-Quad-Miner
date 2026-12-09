@@ -26,3 +26,4 @@ Thumbs.db
 # Release assets (attached to GitHub releases, not committed)
 firmware/nerdqaxe-quad-miner-factory-*.bin
 release-v*/
+/firmware/release-staging/

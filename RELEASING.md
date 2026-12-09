@@ -105,18 +105,41 @@ Be precise about what this buys. It catches corruption in transit and a stale-bu
 mix-up. It does **not** stop someone who can already write this registry, because the
 sums file lives there too. And it says nothing about whether the binary is what the
 tag claims -- checksums prove bytes, not provenance. The job's separate identity
-check covers that by requiring the image to carry `firmware/version.txt`'s value at
-that tag.
+check covers that by requiring the image's ESP-IDF app descriptor -- the 32-byte
+version field at `0x10030` -- to equal `firmware/version.txt` at that tag, exactly. (It
+used to grep the whole image, which matched the version as a substring, so `v0.1.1`
+passed a `v0.1.11` image.)
 
 ## 4. Refresh the web flasher
 
 The flasher at <https://decentralized-mining.gitlab.io/NerdQAxe-Quad-Miner/>
-serves the factory image the **newest release** links, fetched from the package
-registry by the `pages` job at build time. Nothing is committed per release, and
+serves the factory image the **highest stable release** links, fetched from the
+package registry by the `pages` job at build time. "Highest" is by version, not by
+date: the job only considers tags of the form `v<n>.<n>...`, skips upcoming
+releases, and picks the largest number, so a prerelease such as `v0.1.12-rc1`, a
+back-dated release or a deleted-and-recreated older one is never served. Nothing is committed per release, and
 the job rewrites the manifest's `version` to the release tag, so the page can
 never claim a version it is not serving. (`docs/manifest.json` carries
 `"version": "unreleased"` in the tree for that reason -- only the built site
 names a real one.)
+
+Pages sends `Cache-Control: max-age=600` and the manifest URL is fixed, so for up to
+ten minutes after a deploy a returning browser can still hold the previous manifest.
+The image is published under `firmware/<tag>/`, and only the current tag's directory
+exists, so a stale manifest asks for a file that is gone and the flash fails visibly
+instead of installing the previous release; a hard-refresh fixes it. The one way the
+previous release can still flash is a browser that itself downloaded the previous
+image inside those ten minutes and flashes again before reloading.
+
+What the site contains is decided by the job, not by `docs/`: it copies
+`index.html`, the manifest(s) and `vendor/` only, so design notes or anything else
+placed in `docs/` never reach the flasher's origin.
+
+The browser-side flasher, esp-web-tools, is vendored at `docs/vendor/esp-web-tools-<version>/`
+and served from the site rather than loaded from a CDN, because it is the code that
+drives the serial port. The job checks it against the `SHA256SUMS` committed beside
+it. To update it, follow that directory's `PROVENANCE.md`, and test a real flash
+before relying on the new version.
 
 It does mean the site is a pipeline behind. Publishing a release does not start
 one, and the version bump commit's pipeline ran *before* the release existed, so
@@ -138,8 +161,8 @@ curl resolves `../` before sending, so the job requires the tail after that pref
 be exactly `<numeric version>/<the asset name it asked for>` and runs curl with
 `--path-as-is --max-redirs 0`.
 
-Finally it checks the image against the release's `SHA256SUMS` and requires the image
-to carry `firmware/version.txt`'s value at that tag. Any of these failing fails the job
+Finally it checks the image against the release's `SHA256SUMS` and requires the
+image's app descriptor to report `firmware/version.txt`'s value at that tag, exactly. Any of these failing fails the job
 rather than publishing a stale or untrusted site, and the previous deploy stays up.
 
 The manifest flashes one part at offset 0 rather than the five it used to name.
