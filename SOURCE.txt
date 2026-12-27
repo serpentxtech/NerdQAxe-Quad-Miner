@@ -1,0 +1,12 @@
+Firmware release v0.1.12
+
+The firmware files on this site are the files of that release, unchanged.
+ota_data_initial.bin is not in the release: it is 8 KB of blank (0xFF) data
+that makes the miner start the newly written firmware.
+Release page: https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/releases/v0.1.12
+
+Source code, commit 5b923c13b67bc2ad009f1912ceb808bc112dbfb7 (tag v0.1.12):
+  https://github.com/serpentxtech/NerdQAxe-Quad-Miner/tree/v0.1.12
+  https://gitlab.com/decentralized-mining/NerdQAxe-Quad-Miner/-/tree/v0.1.12
+
+License: GNU General Public License version 3. The full text is in LICENSE.

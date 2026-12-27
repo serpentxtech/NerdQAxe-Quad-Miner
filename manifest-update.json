@@ -1,0 +1,24 @@
+{
+  "name": "NerdQAxe Quad Miner, keep settings",
+  "version": "v0.1.12",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "./firmware/v0.1.12/esp-miner.bin",
+          "offset": 65536
+        },
+        {
+          "path": "./firmware/v0.1.12/www.bin",
+          "offset": 4259840
+        },
+        {
+          "path": "./firmware/v0.1.12/ota_data_initial.bin",
+          "offset": 15794176
+        }
+      ]
+    }
+  ]
+}

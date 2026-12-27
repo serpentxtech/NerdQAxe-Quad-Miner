@@ -1,0 +1,16 @@
+{
+  "name": "NerdQAxe Quad Miner",
+  "version": "v0.1.12",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "./firmware/v0.1.12/esp-miner-factory.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}
